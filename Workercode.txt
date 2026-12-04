@@ -1630,7 +1630,8 @@ export default {
             conversationId.length < 1 ||
             conversationId.length > 100 ||
             message.length < 1 ||
-            message.length > 2000) {
+            message.length > 2000 ||
+            new TextEncoder().encode(message).byteLength > 1400) {
           return json({ error: "Invalid message" }, 400);
         }
 
