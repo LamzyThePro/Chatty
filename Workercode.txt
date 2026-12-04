@@ -2092,6 +2092,25 @@ export default {
 
         const owner = ownerOnly(admin);
 
+        if (path === "/api/admin/encrypt-existing" && request.method === "POST") {
+          if (!owner) return json({ error: "Owner access required" }, 403);
+          const rows = await env.DB.prepare(
+            "SELECT id, body FROM messages WHERE body NOT LIKE 'senc:v1:%' ORDER BY id LIMIT 100"
+          ).all();
+          let encrypted = 0;
+          for (const row of rows.results || []) {
+            const cipher = await encryptMessage(env, row.body);
+            await env.DB.prepare(
+              "UPDATE messages SET body = ? WHERE id = ? AND body = ?"
+            ).bind(cipher, row.id, row.body).run();
+            encrypted++;
+          }
+          const remaining = await env.DB.prepare(
+            "SELECT COUNT(*) AS count FROM messages WHERE body NOT LIKE 'senc:v1:%'"
+          ).first();
+          return json({ success: true, encrypted, remainingPlaintext: Number(remaining?.count || 0) });
+        }
+
         if (path === "/api/admin/users" && request.method === "GET") {
           const q = (url.searchParams.get("q") || "").trim().slice(0, 100);
           const limit = boundedInt(url.searchParams.get("limit"), 50, 1, 100);
