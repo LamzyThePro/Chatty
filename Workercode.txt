@@ -598,6 +598,26 @@ async function ensureArcadeSchema(env) {
   arcadeSchemaReady = true;
 }
 
+
+let arcadeSaveSchemaReady = false;
+async function ensureArcadeSaveSchema(env) {
+  if (arcadeSaveSchemaReady) return;
+  await env.DB.prepare(`
+    CREATE TABLE IF NOT EXISTS arcade_saves (
+      user_id TEXT NOT NULL,
+      game_id TEXT NOT NULL,
+      format TEXT NOT NULL,
+      data TEXT NOT NULL,
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (user_id, game_id),
+      FOREIGN KEY (user_id) REFERENCES users(id),
+      FOREIGN KEY (game_id) REFERENCES arcade_games(id) ON DELETE CASCADE
+    )
+  `).run();
+  await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_arcade_saves_game ON arcade_saves(game_id)").run();
+  arcadeSaveSchemaReady = true;
+}
+
 async function ensureAdminSchema(env) {
   if (adminSchemaReady) return;
 
@@ -1073,6 +1093,59 @@ export default {
         }
         await audit(env, user.id, "arcade_game_uploaded", id);
         return json({ success: true, game: { id, name, size: totalBytes, added_by: user.id, added_at: now } }, 201);
+      }
+
+      // Per-account Arcade cloud saves. Each signed-in user's save is isolated by user_id + game_id.
+      const arcadeSaveMatch = path.match(/^\\/api\\/arcade\\/([A-Za-z0-9_-]{8,80})\\/(save|dos-save)$/);
+      if (arcadeSaveMatch && (request.method === "GET" || request.method === "POST")) {
+        const user = await getUser(request, env);
+        if (!user) return json({ error: "Unauthorized" }, 401);
+        await ensureArcadeSchema(env);
+        await ensureArcadeSaveSchema(env);
+        const gameId = arcadeSaveMatch[1];
+        const saveKind = arcadeSaveMatch[2];
+        const game = await env.DB.prepare("SELECT id FROM arcade_games WHERE id = ?").bind(gameId).first();
+        if (!game) return json({ error: "Game not found" }, 404);
+
+        if (request.method === "GET") {
+          const row = await env.DB.prepare("SELECT format, data, updated_at FROM arcade_saves WHERE user_id = ? AND game_id = ?")
+            .bind(user.id, gameId).first();
+          if (!row || row.format !== saveKind) {
+            return saveKind === "save"
+              ? json({ snapshot: { ls: {}, dbs: {} }, updatedAt: 0 })
+              : json({ data: null, updatedAt: 0 });
+          }
+          if (saveKind === "dos-save") return json({ data: row.data, updatedAt: Number(row.updated_at) || 0 });
+          try {
+            return json({ snapshot: JSON.parse(row.data), updatedAt: Number(row.updated_at) || 0 });
+          } catch (_) {
+            return json({ error: "Stored save data is invalid" }, 500);
+          }
+        }
+
+        const body = await readBody(request, 950000);
+        let stored;
+        if (saveKind === "dos-save") {
+          if (typeof body.data !== "string" || body.data.length > 900000 ||
+              !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(body.data)) {
+            return json({ error: "DOS save is invalid or exceeds the 900 KB cloud-save limit." }, 413);
+          }
+          stored = body.data;
+        } else {
+          if (!body.snapshot || typeof body.snapshot !== "object" || Array.isArray(body.snapshot)) {
+            return json({ error: "A valid game-save snapshot is required." }, 400);
+          }
+          stored = JSON.stringify(body.snapshot);
+          if (stored.length > 900000) return json({ error: "Game save exceeds the 900 KB cloud-save limit." }, 413);
+        }
+        const now = Date.now();
+        await env.DB.prepare(`
+          INSERT INTO arcade_saves (user_id, game_id, format, data, updated_at)
+          VALUES (?, ?, ?, ?, ?)
+          ON CONFLICT(user_id, game_id) DO UPDATE SET
+            format = excluded.format, data = excluded.data, updated_at = excluded.updated_at
+        `).bind(user.id, gameId, saveKind, stored, now).run();
+        return json({ success: true, updatedAt: now });
       }
 
       const arcadeId = path.startsWith("/api/arcade/") ? path.slice("/api/arcade/".length) : "";
