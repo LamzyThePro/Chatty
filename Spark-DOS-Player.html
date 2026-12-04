@@ -1,0 +1,84 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Spark DOS player</title>
+<link rel="stylesheet" href="https://v8.js-dos.com/latest/js-dos.css">
+<style>
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:#000;color:#fff;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+#home{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:24px;text-align:center}
+h1{margin:0;font-size:14px;font-weight:600;letter-spacing:.42em;text-transform:uppercase}h1 i{font-style:normal;color:#ff6a1a}
+p{margin:0;color:#777;font-size:13px;line-height:1.6;max-width:430px}
+.btn{border:1px solid #2a2a2a;background:#0b0b0b;color:#fff;border-radius:11px;padding:11px 20px;font:600 14px system-ui;cursor:pointer;transition:all .15s}
+.btn:hover{border-color:#ff6a1a;background:#150b05}.btn.main{background:#ff6a1a;border-color:#ff6a1a;color:#190a02}
+select{background:#0b0b0b;color:#fff;border:1px solid #2a2a2a;border-radius:10px;padding:10px 12px;font:14px system-ui;max-width:86vw}
+#err{color:#ff8a8a;font-size:13px;max-width:460px}
+#root{position:fixed;inset:0;display:none;background:#000}
+#fsb{position:fixed;top:8px;right:8px;z-index:50;display:none;border:1px solid #333;background:#000c;color:#ddd;border-radius:9px;padding:6px 10px;font-size:12px;cursor:pointer}
+.hide{display:none!important}
+</style></head><body>
+<div id="home">
+  <h1>Spark <i>DOS player</i></h1>
+  <p id="intro">Pick your game's install folder. Everything stays on this device, nothing is uploaded. Needs an internet connection to load the emulator.</p>
+  <input id="dir" type="file" webkitdirectory multiple hidden>
+  <button class="btn main" id="choose">Choose game folder</button>
+  <div id="exerow" class="hide" style="display:flex;flex-direction:column;gap:12px;align-items:center">
+    <select id="exe" aria-label="Program to run"></select>
+    <button class="btn main" id="play">▶ Play</button>
+    <button class="btn" id="other">Choose a different folder</button>
+  </div>
+  <div id="err"></div>
+</div>
+<button id="fsb">⛶ Full screen</button>
+<div id="root"></div>
+<script>
+"use strict";
+var $=function(i){return document.getElementById(i)},files=[];
+$("exerow").classList.add("hide");
+function showErr(t){$("err").textContent=t||""}
+$("choose").onclick=$("other").onclick=function(){$("dir").click()};
+$("dir").onchange=function(e){
+  files=[].slice.call(e.target.files).filter(function(f){return f.size>=0});if(!files.length)return;
+  var root=(files[0].webkitRelativePath||"").split("/")[0];
+  function rel(f){var p=(f.webkitRelativePath||f.name).split("/");p.shift();return p.join("/")}
+  var exes=files.filter(function(f){return /\.(exe|com|bat)$/i.test(f.name)&&!/(setup|install|unins|uninst|dosbox|config|cwsdpmi)/i.test(f.name)});
+  exes.sort(function(a,b){return rel(a).split("/").length-rel(b).split("/").length||b.size-a.size});
+  var sel=$("exe");sel.innerHTML="";
+  if(!exes.length){showErr("No game program (.exe/.com/.bat) found in that folder. Pick the folder that contains the game's main file.");$("exerow").classList.add("hide");return}
+  showErr("");
+  exes.forEach(function(f){var o=document.createElement("option");o.value=rel(f);o.textContent=rel(f)+"  ("+Math.round(f.size/1024)+" KB)";sel.appendChild(o)});
+  $("intro").textContent=root+": "+files.length+" files ("+Math.round(files.reduce(function(a,f){return a+f.size},0)/1048576)+" MB). Choose the program to start, then Play. If the first one doesn't start the game, try another.";
+  $("choose").classList.add("hide");$("exerow").classList.remove("hide");$("exerow").style.display="flex"};
+/* ---- tiny zip writer (store, no compression) ---- */
+var CRC=(function(){var t=new Uint32Array(256);for(var n=0;n<256;n++){var c=n;for(var k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
+function crc32(u){var c=0xFFFFFFFF;for(var i=0;i<u.length;i++)c=CRC[(c^u[i])&255]^(c>>>8);return(c^0xFFFFFFFF)>>>0}
+function zipStore(entries){
+  var enc=new TextEncoder(),parts=[],cen=[],off=0;
+  entries.forEach(function(e){
+    var nm=enc.encode(e.name),crc=crc32(e.data),sz=e.data.length;
+    var h=new DataView(new ArrayBuffer(30));h.setUint32(0,0x04034b50,true);h.setUint16(4,20,true);h.setUint16(6,0x0800,true);h.setUint16(8,0,true);h.setUint16(10,0,true);h.setUint16(12,0x21,true);h.setUint32(14,crc,true);h.setUint32(18,sz,true);h.setUint32(22,sz,true);h.setUint16(26,nm.length,true);h.setUint16(28,0,true);
+    parts.push(new Uint8Array(h.buffer),nm,e.data);
+    var c=new DataView(new ArrayBuffer(46));c.setUint32(0,0x02014b50,true);c.setUint16(4,20,true);c.setUint16(6,20,true);c.setUint16(8,0x0800,true);c.setUint16(10,0,true);c.setUint16(12,0,true);c.setUint16(14,0x21,true);c.setUint32(16,crc,true);c.setUint32(20,sz,true);c.setUint32(24,sz,true);c.setUint16(28,nm.length,true);c.setUint32(42,off,true);
+    cen.push(new Uint8Array(c.buffer),nm);off+=30+nm.length+sz});
+  var cs=0;cen.forEach(function(p){cs+=p.length});
+  var end=new DataView(new ArrayBuffer(22));end.setUint32(0,0x06054b50,true);end.setUint16(8,entries.length,true);end.setUint16(10,entries.length,true);end.setUint32(12,cs,true);end.setUint32(16,off,true);
+  return new Blob(parts.concat(cen,[new Uint8Array(end.buffer)]),{type:"application/zip"})}
+function loadScript(src){return new Promise(function(res,rej){var s=document.createElement("script");s.src=src;s.onload=res;s.onerror=function(){rej(new Error("Could not load the DOS emulator. Check your internet connection."))};document.head.appendChild(s)})}
+$("play").onclick=function(){
+  var chosen=$("exe").value;$("play").disabled=true;showErr("");$("play").textContent="Preparing…";
+  function rel(f){var p=(f.webkitRelativePath||f.name).split("/");p.shift();return p.join("/")}
+  var skip=/(^|\/)(thumbs\.db|\.ds_store)$/i,i=0,entries=[];
+  (function next(){
+    if(i>=files.length){go();return}
+    var f=files[i++],name=rel(f);if(skip.test(name)){next();return}
+    f.arrayBuffer().then(function(b){entries.push({name:name,data:new Uint8Array(b)});if(i%20===0)$("play").textContent="Preparing… "+Math.round(i/files.length*100)+"%";setTimeout(next,0)}).catch(function(e){fail(e)})
+  })();
+  function fail(e){showErr(String(e&&e.message||e));$("play").disabled=false;$("play").textContent="▶ Play"}
+  function go(){
+    var parts=chosen.split("/"),exe=parts.pop(),dir=parts.join("\\"),ext=(exe.split(".").pop()||"").toLowerCase();
+    var conf="[sdl]\nautolock=true\n[cpu]\ncore=auto\ncycles=max\n[mixer]\nrate=44100\nblocksize=1024\nprebuffer=40\n[autoexec]\n@echo off\nmount c .\nc:\n"+(dir?"cd "+dir+"\n":"")+(ext==="bat"?"call "+exe:exe)+"\nexit\n";
+    entries.push({name:".jsdos/dosbox.conf",data:new TextEncoder().encode(conf)});
+    var url=URL.createObjectURL(zipStore(entries));
+    loadScript("https://v8.js-dos.com/latest/js-dos.js").then(function(){
+      $("home").classList.add("hide");$("root").style.display="block";$("fsb").style.display="block";
+      window.Dos($("root"),{url:url,autoStart:true,kiosk:true,noCloud:true,noNetworking:true,theme:"dark",onEvent:function(ev){if(ev==="bnd-play"||ev==="emu-ready"){}}})
+    }).catch(fail)}
+};
+$("fsb").onclick=function(){var e=document.documentElement;if(document.fullscreenElement)document.exitFullscreen();else if(e.requestFullscreen)e.requestFullscreen().catch(function(){})};
+</script></body></html>
