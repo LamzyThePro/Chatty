@@ -2,7 +2,10 @@ const ITERATIONS = 100000;
 const SESSION_DAYS = 30;
 const INVITE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const MAX_APP_BYTES = 1800000;
-const APP_MARKER = 'name="application-name" content="Chatty"';
+const APP_MARKERS = [
+  'name="application-name" content="Chatty"',
+  'name="application-name" content="Spark"'
+];
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -2610,8 +2613,8 @@ export default {
           const autoVersionRequested = body.version === "auto";
 
           if (typeof body.html === "string") {
-            if (!body.html.includes(APP_MARKER)) {
-              return json({ error: "That file does not look like a Chatty app file" }, 400);
+            if (!APP_MARKERS.some(marker => body.html.includes(marker))) {
+              return json({ error: "That file does not look like a supported Chatty or Spark app file" }, 400);
             }
 
             const declared = body.html.match(/const APP_VERSION = ['"]([^'"]{1,32})['"]/);
@@ -2643,7 +2646,7 @@ export default {
             } else {
               body.html = body.html.replace(/(const APP_VERSION = '[^']+';)/, `$1\nconst APP_RELEASE_DATE = '${releaseDate}';`);
             }
-            body.html = body.html.replace(/<title>Chatty v[^<]*<\/title>/i, `<title>Chatty v${body.version} · ${releaseDate}</title>`);
+            body.html = body.html.replace(/<title>(Chatty|Spark) v[^<]*<\/title>/i, `<title>$1 v${body.version} · ${releaseDate}</title>`);
 
             if (highestPublishedVersion && compareVersions(body.version, highestPublishedVersion) <= 0) {
               return json({
