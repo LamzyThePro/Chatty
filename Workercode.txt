@@ -35,6 +35,61 @@ async function hash(value) {
   return btoa(String.fromCharCode(...new Uint8Array(data)));
 }
 
+function encodeBase64(bytes) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+
+function decodeBase64(value) {
+  return Uint8Array.from(atob(value), c => c.charCodeAt(0));
+}
+
+async function messageCryptoKey(env) {
+  if (typeof env.MESSAGE_KEY !== "string" || env.MESSAGE_KEY.length < 24) {
+    throw new Error("MESSAGE_KEY secret is missing or too short");
+  }
+  const raw = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(env.MESSAGE_KEY));
+  return crypto.subtle.importKey("raw", raw, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
+}
+
+async function encryptMessage(env, plaintext) {
+  const key = await messageCryptoKey(env);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const encrypted = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv },
+    key,
+    new TextEncoder().encode(String(plaintext))
+  );
+  const combined = new Uint8Array(iv.length + encrypted.byteLength);
+  combined.set(iv, 0);
+  combined.set(new Uint8Array(encrypted), iv.length);
+  return "senc:v1:" + encodeBase64(combined);
+}
+
+async function decryptMessage(env, stored) {
+  if (typeof stored !== "string" || !stored.startsWith("senc:v1:")) return stored;
+  const packed = decodeBase64(stored.slice(8));
+  if (packed.length < 29) throw new Error("Encrypted message is malformed");
+  const key = await messageCryptoKey(env);
+  const iv = packed.slice(0, 12);
+  const ciphertext = packed.slice(12);
+  const plaintext = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ciphertext);
+  return new TextDecoder().decode(plaintext);
+}
+
+async function decryptMessageRows(env, rows, fields = ["body"]) {
+  return Promise.all(rows.map(async row => {
+    const copy = { ...row };
+    for (const field of fields) {
+      if (typeof copy[field] === "string" && copy[field] !== "Message deleted") {
+        copy[field] = await decryptMessage(env, copy[field]);
+      }
+    }
+    return copy;
+  }));
+}
+
 async function sha256Hex(bytes) {
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
@@ -1493,7 +1548,8 @@ export default {
           LIMIT 100
         `).bind(user.id, user.id).all();
 
-        return json({ conversations: result.results });
+        const conversations = await decryptMessageRows(env, result.results, ["last_message"]);
+        return json({ conversations });
       }
 
       if (path === "/api/conversations/hide" && request.method === "POST") {
@@ -1553,10 +1609,8 @@ export default {
         const result = await statement.all();
         const hasMore = result.results.length > 50;
 
-        return json({
-          messages: result.results.slice(0, 50).reverse(),
-          hasMore
-        });
+        const messages = await decryptMessageRows(env, result.results.slice(0, 50).reverse(), ["body", "reply_body"]);
+        return json({ messages, hasMore });
       }
 
       if (path === "/api/messages/send" && request.method === "POST") {
@@ -1592,14 +1646,15 @@ export default {
             FROM messages m JOIN users u ON u.id = m.sender_id WHERE m.id = ?
           `).bind(replyTo).first();
           if (!parent || parent.conversation_id !== conversationId) return json({ error: "Reply target not found in this conversation" }, 404);
-          body._replyPreview = { body: parent.body, sender: parent.sender_username };
+          body._replyPreview = { body: await decryptMessage(env, parent.body), sender: parent.sender_username };
         }
         const now = Date.now();
 
+        const encryptedMessage = await encryptMessage(env, message);
         const result = await env.DB.prepare(`
           INSERT INTO messages (conversation_id, sender_id, body, created_at, reply_to_message_id)
           VALUES (?, ?, ?, ?, ?)
-        `).bind(conversationId, user.id, message, now, replyTo).run();
+        `).bind(conversationId, user.id, encryptedMessage, now, replyTo).run();
 
         return json({
           success: true,
@@ -1698,7 +1753,8 @@ export default {
           WHERE bm.user_id = ?
           ORDER BY bm.created_at DESC LIMIT 100
         `).bind(user.id, user.id).all();
-        return json({ messages: saved.results });
+        const messages = await decryptMessageRows(env, saved.results, ["body"]);
+        return json({ messages });
       }
 
       if (path === "/api/messages/read" && request.method === "POST") {
