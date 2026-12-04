@@ -1096,7 +1096,7 @@ export default {
       }
 
       // Per-account Arcade cloud saves. Each signed-in user's save is isolated by user_id + game_id.
-      const arcadeSaveMatch = path.match(/^\\/api\\/arcade\\/([A-Za-z0-9_-]{8,80})\\/(save|dos-save)$/);
+      const arcadeSaveMatch = path.match(/^\/api\/arcade\/([A-Za-z0-9_-]{8,80})\/(save|dos-save)$/);
       if (arcadeSaveMatch && (request.method === "GET" || request.method === "POST")) {
         const user = await getUser(request, env);
         if (!user) return json({ error: "Unauthorized" }, 401);
