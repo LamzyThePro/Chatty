@@ -774,6 +774,64 @@ def wait_page(heading, saying, tone=MUTED):
   screen.text(saying, rect(26, 112, W - 52, 100), align=image.CENTER)
 
 
+# ---------------------------------------------------------------- PIN lock
+# This is a casual on-device screen lock, NOT strong security: the PIN check
+# is part of the readable app source and can be bypassed by modifying firmware.
+MONITOR_PIN = "1139"
+
+
+def pin_lock():
+  digits = [0, 0, 0, 0]
+  cursor = 0
+  message = "Enter PIN"
+  message_colour = GREEN
+
+  while True:
+    screen.pen = BG
+    screen.rectangle(0, 0, W, H)
+    centered("SPARK MONITOR", 42, GREEN, HEAD)
+    centered("LOCKED", 72, AMBER, LABEL)
+    centered(message, 100, message_colour, LABEL)
+
+    for i in range(4):
+      x = 72 + i * 48
+      screen.pen = GREEN if i == cursor else MUTED
+      screen.shape(shape.circle(x, 145, 13))
+      text_at("*" if i <= cursor else "-", x - 4, 139, BG, HEAD)
+      if i == cursor:
+        rect_fill(x - 12, 164, 24, 2, GREEN)
+
+    centered("Up/Down: digit   Left/Right: move", 190, MUTED, LABEL)
+    centered("Select: unlock   Back: clear", 210, MUTED, LABEL)
+    badge.update()
+
+    if badge.pressed(BUTTON_UP):
+      digits[cursor] = (digits[cursor] + 1) % 10
+    if badge.pressed(BUTTON_DOWN):
+      digits[cursor] = (digits[cursor] - 1) % 10
+    if badge.pressed(BUTTON_LEFT):
+      cursor = max(0, cursor - 1)
+    if badge.pressed(BUTTON_RIGHT):
+      cursor = min(3, cursor + 1)
+    if badge.pressed(BUTTON_BACK):
+      digits = [0, 0, 0, 0]
+      cursor = 0
+      message = "Enter PIN"
+      message_colour = GREEN
+    if badge.pressed(BUTTON_SELECT):
+      entered = "".join(str(d) for d in digits)
+      if entered == MONITOR_PIN:
+        screen.pen = BG
+        screen.rectangle(0, 0, W, H)
+        centered("UNLOCKED", 110, GREEN, HEAD)
+        badge.update()
+        return
+      digits = [0, 0, 0, 0]
+      cursor = 0
+      message = "Incorrect PIN"
+      message_colour = RED
+
+
 # ---------------------------------------------------------------- start up
 
 def draw_bg():
@@ -802,6 +860,9 @@ def connecting():
     else:
       wait_page("connecting to wifi...", saying)
     badge.update()
+
+
+pin_lock()
 
 
 if not MISSING:
