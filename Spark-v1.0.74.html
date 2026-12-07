@@ -1822,7 +1822,7 @@ function hasMsg(code, id) {
 const SID = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const fmtCode = c => c.slice(0, 4) + '-' + c.slice(4);
-const cleanName = s => String(s == null ? '' : s).replace(/[\u0000-\u001f\u007f​-‏‪-‮]/g, '').trim().slice(0, 24);
+const cleanName = s => String(s == null ? '' : s).replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e]/g, '').trim().slice(0, 24);
 const parseCode = pid => (typeof pid === 'string' && pid.startsWith(PFX)) ? pid.slice(PFX.length) : null;
 const timeFmt = new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit' });
 const dateFmt = new Intl.DateTimeFormat([], { weekday: 'short', month: 'short', day: 'numeric' });
